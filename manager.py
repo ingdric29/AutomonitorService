@@ -368,6 +368,44 @@ class Manager:
             except OSError:
                 logger.warning("El cliente cerró la conexión antes de recibir la respuesta")
 
+    def shutdown(self):
+        active = [(name, worker) for name, worker in self.workers.items() if worker.process]
+        for name, worker in active:
+            try:
+                worker.signal_group(signal.SIGTERM)
+            except OSError:
+                logger.exception("%s: error al solicitar el apagado", name)
+
+        deadline = time.monotonic() + STOP_SECONDS
+        while active and time.monotonic() < deadline:
+            pending = []
+            for name, worker in active:
+                if worker.exited():
+                    worker.collect_exit()
+                else:
+                    pending.append((name, worker))
+            active = pending
+            if active:
+                time.sleep(0.05)
+
+        # Send all signals before waiting, even if one process reaps slowly.
+        for name, worker in active:
+            try:
+                worker.signal_group(signal.SIGKILL)
+            except OSError:
+                logger.exception("%s: error al forzar el apagado", name)
+        deadline = time.monotonic() + STOP_SECONDS
+        for name, worker in active:
+            try:
+                worker.last_exit_code = worker.process.wait(
+                    timeout=max(0, deadline - time.monotonic())
+                )
+                worker.process = None
+                worker.clear_heartbeat()
+            except (OSError, subprocess.SubprocessError):
+                logger.exception("%s: error al recoger el proceso", name)
+        self.publish_status()
+
     def run(self):
         def stop_manager(signum, frame):
             self.stopping = True
@@ -405,12 +443,7 @@ class Manager:
                                 self.serve_request(connection)
                 finally:
                     try:
-                        for name, worker in self.workers.items():
-                            try:
-                                worker.stop()
-                            except (OSError, subprocess.SubprocessError):
-                                logger.exception("%s: error durante el apagado", name)
-                        self.publish_status()
+                        self.shutdown()
                     finally:
                         CONTROL_SOCKET.unlink()
 

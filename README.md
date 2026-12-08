@@ -314,3 +314,9 @@ A partir de este punto, puedes administrar el sistema desde cualquier ubicación
 automonitor list
 automonitor restart <nombre_app>
 ```
+
+## Reporte de mejoras por etapa
+
+### 1. Apagado y recuperación bajo systemd
+
+El Manager envía la señal de cierre a todos los grupos activos antes de esperar. Comparte el plazo de gracia y, si hace falta, fuerza el cierre de los grupos pendientes antes de recogerlos. La unidad debe conservar `KillMode=control-group` y `Restart=on-failure` para recuperar una caída abrupta. Falta comprobar ese escenario con la unidad y el hardware de la Raspberry.
