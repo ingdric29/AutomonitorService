@@ -336,3 +336,20 @@ El Manager acepta una orden de control por vez, devuelve un identificador y mant
 ### 5. Pruebas de regresión
 
 La suite usa catálogos temporales y procesos de prueba. Cubre códigos de salida, validación sin servicio, recarga con configuración inválida, altas y bajas, control de procesos, espera tras caídas repetidas y disponibilidad del estado mientras se reinicia un grupo. No usa los dispositivos ni los servicios de la instalación real.
+
+### 6. Separación interna del Monitor
+
+`monitor.py` contiene los comandos y sus códigos de salida. La vista interactiva, el muestreo de procesos y el protocolo local tienen módulos separados. Se conserva `automonitor` y la invocación `python3 -m automonitor.monitor`. Si una orden quedó sin resultado confirmado, `automonitor operation ID` permite consultar su estado mientras el Manager conserve ese resultado.
+
+### Pruebas al terminar las etapas
+
+Ejecuta las pruebas aisladas como el usuario que tiene el entorno virtual instalado:
+
+```bash
+cd /home/pi/automonitor
+.venv/bin/python3 -m unittest discover -s tests -v
+.venv/bin/python3 -m automonitor.monitor validate
+.venv/bin/python3 scripts/check_hmi.py
+```
+
+En una ventana de mantenimiento, comprueba la unidad con `systemctl show automonitor.manager.service -p Restart -p KillMode -p MainPID -p StandardOutput -p StandardError`. Debe usar `Restart=on-failure` y `KillMode=control-group` antes de la prueba de caída. Reinicia primero de forma normal y comprueba los PID nuevos, usando `systemctl status`, `journalctl` y el Monitor. Después puedes simular la caída del proceso principal con `sudo systemctl kill --kill-whom=main --signal=SIGKILL automonitor.manager.service`. Espera el plazo de reinicio de la unidad y verifica que cambió el PID del Manager y que los PID hijos anteriores ya no están activos. Comprueba físicamente que la HMI vuelve a mostrar su pantalla.
