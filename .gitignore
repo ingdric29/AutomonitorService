@@ -6,3 +6,5 @@ __pycache__/
 /.venv/
 
 /config/db_config.yaml
+/config/.manager.sock
+/config/.manager.lock

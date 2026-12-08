@@ -1,342 +1,366 @@
 #!/usr/bin/env python3
+"""Supervisión de procesos y control local de AutoMonitor."""
 
-import time
-import subprocess
-import threading
-import signal
-import shlex
+from __future__ import annotations
+
+import fcntl
+import json
+import math
 import os
+import shlex
+import signal
+import socket
+import stat
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
 
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
+import yaml
 
-from automonitor.core.config import load_yaml, save_yaml
+from automonitor.core.control import CONTROL_ACTIONS, CONTROL_SOCKET, MAX_REQUEST
 from automonitor.core.logging import setup_logger
-from automonitor.core.path import CONFIG_DIR, APPS_DIR, LOG_DIR
+from automonitor.core.path import APPS_DIR, CONFIG_DIR, LOG_DIR
 from automonitor.core.utils import get_timestamp
 
-# =========================
-# Logger
-# =========================
-LOG_PATH = LOG_DIR / "apps_manager.log"
-logger = setup_logger("apps_manager", LOG_PATH)
-
-# =========================
-# Config files
-# =========================
 APPS_CONFIG = CONFIG_DIR / "apps.yaml"
 STATUS_FILE = CONFIG_DIR / "apps_status.yaml"
+logger = setup_logger("apps_manager", LOG_DIR / "apps_manager.log")
 
-# =========================
-# Globals
-# =========================
-status_lock = threading.Lock()
-ACTIVE_PROCESSES = {}
-SHUTDOWN = False
-CONFIG_CHANGED = True   # 🔥 clave para eliminar polling
+POLL_SECONDS = 0.5
+STABLE_SECONDS = 60
+STOP_SECONDS = 3
 
-# =========================
-# Utils
-# =========================
-def get_process_alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except:
-        return False
 
-# =========================
-# WATCHDOG (reutilizable)
-# =========================
-class ConfigWatcher(FileSystemEventHandler):
-    def on_modified(self, event):
-        global CONFIG_CHANGED
-
-        if event.src_path.endswith("apps.yaml"):
-            CONFIG_CHANGED = True
-            logger.info("Cambio detectado en apps.yaml")
-
-def start_watcher():
-    event_handler = ConfigWatcher()
-    observer = Observer()
-
-    observer.schedule(
-        event_handler,
-        path=str(CONFIG_DIR),
-        recursive=False
-    )
-
-    observer.start()
-    return observer
-
-# =========================
-# Status writer
-# =========================
-def update_status_file(name, updates):
-    with status_lock:
-        data = load_yaml(STATUS_FILE)
-
-        if not data:
-            data = {"programs": []}
-
-        programs = data.get("programs", [])
-
-        current = next((p for p in programs if p.get("name") == name), None)
-
-        if not current:
-            current = {"name": name, "status": {}}
-            programs.append(current)
-            changed = True
-        else:
-            changed = False
-
-        if "status" not in current:
-            current["status"] = {}
-
-        for k, v in updates.items():
-            if current["status"].get(k) != v:
-                current["status"][k] = v
-                changed = True
-
-        if changed:
-            save_yaml(STATUS_FILE, data)
-
-# =========================
-# Shutdown
-# =========================
-def shutdown_manager(signum=None, frame=None):
-    global SHUTDOWN
-    SHUTDOWN = True
-
-    logger.info("Apagando manager...")
-
-    for name, process in list(ACTIVE_PROCESSES.items()):
+def publish_yaml(path, data):
+    """Replace a complete document without exposing a partial write."""
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as stream:
+        temporary = stream.name
         try:
-            if process and process.poll() is None:
-                process.terminate()
-
-                try:
-                    process.wait(timeout=5)
-                except:
-                    process.kill()
-
-            update_status_file(name, {
-                "running": False,
-                "pid": None
-            })
-
-        except Exception as e:
-            logger.error(f"Error cerrando {name}: {e}")
-
-# =========================
-# Supervisor
-# =========================
-def program_supervisor(program):
-    global CONFIG_CHANGED, SHUTDOWN
-
-    name = program.get("name")
-    cwd = program.get("cwd", ".")
-    cmd = program.get("cmd")
-    restart_delay = program.get("restart_delay", 5)
-
-    process = None
-    restart_count = 0
-    start_time = None
-
-    full_cwd = APPS_DIR / cwd
-    current = program
-    config = load_yaml(APPS_CONFIG)
-
-    while not SHUTDOWN:
-
-        # 🔥 SOLO recargar si hubo cambio (NO polling constante)
-        # if CONFIG_CHANGED:
-            # config = load_yaml(APPS_CONFIG)
-            # CONFIG_CHANGED = False
-
-            # current = next((p for p in config.get("programs", [])
-                            # if p.get("name") == name), None)
-
-        if CONFIG_CHANGED:
             try:
-                config = load_yaml(APPS_CONFIG)
-            except Exception as e:
-                logger.error(f"Error cargando config: {e}")
-                time.sleep(1)
-                continue
-
-            new_current = next(
-                (p for p in config.get("programs", [])
-                 if p.get("name") == name),
-                None
-            )
-
-            if new_current is not None:
-                current = new_current
-
-            #CONFIG_CHANGED = False
-            # ⚠️ IMPORTANTE: solo se limpia después de leer config
-            try:
-                CONFIG_CHANGED = False
-            except:
+                os.fchmod(stream.fileno(), stat.S_IMODE(path.stat().st_mode))
+            except FileNotFoundError:
                 pass
+            yaml.safe_dump(data, stream, sort_keys=False, allow_unicode=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
-            if not current:
-                logger.error(f"{name} no existe en config")
-                time.sleep(5)
-                continue
-        
-        if not current:
-            time.sleep(1)
-            continue
-            
-        enabled = current.get("enabled", False)
-        restart_flag = current.get("restart", False)
 
-        # =========================
-        # STOP
-        # =========================
-        if not enabled:
-            if process and process.poll() is None:
-                process.terminate()
+@dataclass(frozen=True)
+class Program:
+    command: tuple
+    directory: str
+    enabled: bool
+    delay: float
 
-                try:
-                    process.wait(timeout=5)
-                except:
-                    process.kill()
 
-                update_status_file(name, {
-                    "running": False,
-                    "pid": None
-                })
+def parse_config(content):
+    data = yaml.safe_load(content)
+    if not isinstance(data, dict) or not isinstance(data.get("programs"), list):
+        raise ValueError("apps.yaml debe contener una lista programs")
 
-                ACTIVE_PROCESSES.pop(name, None)
-                process = None
+    programs = {}
+    for row in data["programs"]:
+        if not isinstance(row, dict):
+            raise ValueError("Cada programa debe ser un mapa")
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip() or name in programs:
+            raise ValueError(f"Nombre de programa inválido o duplicado: {name!r}")
 
-            time.sleep(1)
-            continue
+        command = row.get("cmd")
+        directory = row.get("cwd", ".")
+        delay = row.get("restart_delay", 5)
+        if not isinstance(command, str) or not isinstance(directory, str):
+            raise ValueError(f"{name}: cmd y cwd deben ser cadenas")
+        args = tuple(shlex.split(command))
+        if not args or not args[0] or not directory or "\0" in command or "\0" in directory:
+            raise ValueError(f"{name}: cmd o cwd inválido")
+        if type(delay) not in (int, float) or not 0 <= delay < math.inf:
+            raise ValueError(f"{name}: restart_delay debe ser un número no negativo")
+        if any(type(row.get(key, False)) is not bool for key in ("enabled", "restart")):
+            raise ValueError(f"{name}: enabled y restart deben ser booleanos")
+        programs[name] = Program(args, directory, row.get("enabled", False), delay)
+    return data, programs
 
-        # =========================
-        # START
-        # =========================
-        if process is None and not SHUTDOWN:
 
-            if process and get_process_alive(process.pid):
-                time.sleep(2)
-                continue
+@dataclass
+class Worker:
+    settings: Program
+    process: subprocess.Popen | None = None
+    last_start: str | None = None
+    last_exit_code: int | None = None
+    last_error: str | None = None
+    started_at: float = 0
+    ready_at: float = 0
+    failures: int = 0
 
+    def start(self, name):
+        try:
+            self.process = subprocess.Popen(
+                self.settings.command,
+                cwd=APPS_DIR / self.settings.directory,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, ValueError) as error:
+            self.last_error = str(error)
+            self.schedule_retry()
+            logger.error("%s: no se pudo iniciar: %s", name, error)
+            return False
+        self.started_at = time.monotonic()
+        self.last_start = get_timestamp()
+        self.last_error = None
+        logger.info("%s: iniciado con PID %s", name, self.process.pid)
+        return True
+
+    def schedule_retry(self):
+        self.failures += 1
+        delay = max(self.settings.delay, POLL_SECONDS)
+        if self.failures >= 5:
+            delay = max(delay, 30)
+        self.ready_at = time.monotonic() + delay
+
+    def reap(self, name):
+        if self.process is None:
+            return
+        code = self.process.poll()
+        if code is None:
+            return
+        self.process = None
+        self.last_exit_code = code
+        if time.monotonic() - self.started_at >= STABLE_SECONDS:
+            self.failures = 0
+        self.schedule_retry()
+        logger.warning("%s: terminó con código %s", name, code)
+
+    def stop(self, force=False):
+        process = self.process
+        if process is None:
+            return
+        if force:
+            process.kill()
+        else:
+            process.terminate()
+        try:
+            self.last_exit_code = process.wait(timeout=STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            self.last_exit_code = process.wait(timeout=STOP_SECONDS)
+        self.process = None
+
+    def clear_retry(self):
+        self.failures = 0
+        self.ready_at = 0
+
+
+class Manager:
+    def __init__(self):
+        self.workers = {}
+        self.config = None
+        self.config_content = None
+        self.config_error = None
+        self.last_status = None
+        self.stopping = False
+
+    def reload(self):
+        try:
+            content = APPS_CONFIG.read_bytes()
+            if content == self.config_content:
+                self.config_error = None
+                return
+            config, programs = parse_config(content)
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            message = str(error)
+            if self.config_error != message:
+                logger.error("Se conserva la última configuración válida: %s", error)
+            self.config_error = message
+            return
+
+        pending = [row for row in config["programs"] if row.get("restart")]
+        if pending:
+            if APPS_CONFIG.read_bytes() != content:
+                return
+            for row in pending:
+                row["restart"] = False
+            publish_yaml(APPS_CONFIG, config)
+            content = APPS_CONFIG.read_bytes()
+
+        for name in self.workers.keys() - programs.keys():
+            self.workers[name].stop()
+            del self.workers[name]
+        for name, settings in programs.items():
+            if name not in self.workers:
+                self.workers[name] = Worker(settings)
+            worker = self.workers[name]
+            if worker.settings != settings:
+                previous = worker.settings
+                if not settings.enabled or (
+                    previous.command != settings.command
+                    or previous.directory != settings.directory
+                ):
+                    worker.stop()
+                worker.settings = settings
+                worker.clear_retry()
+        for row in pending:
+            worker = self.workers[row["name"]]
+            worker.stop()
+            worker.clear_retry()
+        self.config = config
+        self.config_content = content
+        self.config_error = None
+
+    def tick(self):
+        self.reload()
+        for name, worker in self.workers.items():
+            worker.reap(name)
+            if (
+                not self.stopping
+                and worker.settings.enabled
+                and worker.process is None
+                and time.monotonic() >= worker.ready_at
+            ):
+                worker.start(name)
+        self.publish_status()
+
+    def status(self):
+        return {"programs": [
+            {"name": name, "status": {
+                "running": worker.process is not None,
+                "pid": worker.process.pid if worker.process else None,
+                "last_start": worker.last_start,
+                "last_exit_code": worker.last_exit_code,
+                "last_error": worker.last_error,
+                "enabled": worker.settings.enabled,
+            }}
+            for name, worker in self.workers.items()
+        ]}
+
+    def publish_status(self):
+        snapshot = self.status()
+        if snapshot != self.last_status:
+            publish_yaml(STATUS_FILE, snapshot)
+            self.last_status = snapshot
+
+    def action(self, action, name):
+        if action == "status":
+            for worker_name, worker in self.workers.items():
+                worker.reap(worker_name)
+            return {"ok": True, "status": self.status()}
+        if action not in CONTROL_ACTIONS or not isinstance(name, str):
+            raise ValueError("Solicitud inválida")
+        self.reload()
+        if name not in self.workers:
+            raise ValueError(f"Programa no encontrado: {name}")
+        worker = self.workers[name]
+        worker.reap(name)
+
+        if action in ("enable", "disable"):
+            if self.config_error:
+                raise ValueError("Corrige apps.yaml antes de cambiar la configuración")
+            if APPS_CONFIG.read_bytes() != self.config_content:
+                raise ValueError("apps.yaml cambió durante la solicitud. Vuelve a intentar")
+            enabled = action == "enable"
+            config = {
+                **self.config,
+                "programs": [
+                    {**row, "enabled": enabled} if row["name"] == name else row
+                    for row in self.config["programs"]
+                ],
+            }
+            publish_yaml(APPS_CONFIG, config)
+            self.reload()
+            worker = self.workers[name]
+            if not enabled:
+                return {"ok": True, "message": f"{name}: deshabilitado y detenido"}
+        elif action == "kill":
+            if worker.process is None:
+                raise ValueError(f"{name}: el Manager no tiene un proceso activo")
+            worker.stop(force=True)
+            worker.schedule_retry()
+            return {"ok": True, "message": f"{name}: proceso terminado"}
+        else:
+            if not worker.settings.enabled:
+                raise ValueError(f"{name}: el programa está deshabilitado")
+            worker.stop()
+
+        worker.clear_retry()
+        if worker.process is None and not worker.start(name):
+            detail = "quedó habilitado, pero " if action == "enable" else ""
+            raise ValueError(f"{name}: {detail}no se pudo iniciar: {worker.last_error}")
+        return {"ok": True, "message": f"{name}: en ejecución con PID {worker.process.pid}"}
+
+    def serve_request(self, connection):
+        with connection, connection.makefile("rb") as stream:
+            connection.settimeout(POLL_SECONDS)
             try:
-                if process and process.poll() is None:
-                    time.sleep(1)
-                    continue
-                    
-                process = subprocess.Popen(
-                shlex.split(cmd),
-                cwd=str(full_cwd),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-                
+                raw = stream.readline(MAX_REQUEST + 1)
+                if len(raw) > MAX_REQUEST or not raw.endswith(b"\n"):
+                    raise ValueError("Solicitud incompleta o demasiado grande")
+                request = json.loads(raw)
+                if not isinstance(request, dict):
+                    raise ValueError("Solicitud inválida")
+                result = self.action(request.get("action"), request.get("name"))
+                self.publish_status()
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                result = {"ok": False, "message": str(error)}
+            try:
+                connection.sendall(json.dumps(result).encode() + b"\n")
+            except OSError:
+                logger.warning("El cliente cerró la conexión antes de recibir la respuesta")
 
-                ACTIVE_PROCESSES[name] = process
-                start_time = time.time()
-                restart_count = 0
+    def run(self):
+        def stop_manager(signum, frame):
+            self.stopping = True
 
-                update_status_file(name, {
-                    "running": True,
-                    "pid": process.pid,
-                    "last_start": get_timestamp()
-                })
-
-            except Exception as e:
-                logger.error(f"Error iniciando {name}: {e}")
-                time.sleep(5)
-                continue
-
-        # =========================
-        # RESTART MANUAL
-        # =========================
-        if restart_flag:
-            if process and process.poll() is None:
-                process.terminate()
+        signal.signal(signal.SIGINT, stop_manager)
+        signal.signal(signal.SIGTERM, stop_manager)
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        with CONTROL_SOCKET.with_suffix(".lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit("Ya hay un Manager activo para este directorio")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                if CONTROL_SOCKET.is_socket():
+                    CONTROL_SOCKET.unlink()
+                mask = os.umask(0o177)
                 try:
-                    process.wait(timeout=5)
-                except:
-                    process.kill()
+                    server.bind(str(CONTROL_SOCKET))
+                finally:
+                    os.umask(mask)
+                try:
+                    CONTROL_SOCKET.chmod(0o600)
+                    server.listen()
+                    server.settimeout(POLL_SECONDS)
+                    while not self.stopping:
+                        self.tick()
+                        try:
+                            connection, _ = server.accept()
+                        except socket.timeout:
+                            continue
+                        with connection:
+                            if not self.stopping:
+                                self.serve_request(connection)
+                finally:
+                    try:
+                        for name, worker in self.workers.items():
+                            try:
+                                worker.stop()
+                            except (OSError, subprocess.SubprocessError):
+                                logger.exception("%s: error durante el apagado", name)
+                        self.publish_status()
+                    finally:
+                        CONTROL_SOCKET.unlink()
 
-            update_status_file(name, {
-                "running": False,
-                "pid": None
-            })
 
-            current["restart"] = False
-            save_yaml(APPS_CONFIG, config)
-
-            ACTIVE_PROCESSES.pop(name, None)
-            process = None
-            time.sleep(1)
-            continue
-
-        # =========================
-        # CRASH
-        # =========================
-        if process and process.poll() is not None:
-            exit_code = process.poll()
-
-            update_status_file(name, {
-                "running": False,
-                "pid": None,
-                "last_exit_code": exit_code
-            })
-
-            ACTIVE_PROCESSES.pop(name, None)
-            process = None
-
-            restart_count += 1
-            if restart_count > 5:
-                time.sleep(30)
-                continue
-
-            time.sleep(restart_delay)
-
-        time.sleep(1)
-
-# =========================
-# THREAD
-# =========================
-def start_program_thread(program):
-    t = threading.Thread(
-        target=program_supervisor,
-        args=(program,),
-        daemon=True
-    )
-    t.start()
-
-# =========================
-# MAIN
-# =========================
 def main():
-    signal.signal(signal.SIGINT, shutdown_manager)
-    signal.signal(signal.SIGTERM, shutdown_manager)
+    Manager().run()
 
-    config = load_yaml(APPS_CONFIG)
-    programs = config.get("programs", [])
-
-    if not programs:
-        return
-
-    # 🔥 WATCHDOG GLOBAL
-    observer = start_watcher()
-
-    for program in programs:
-        start_program_thread(program)
-
-    try:
-        while not SHUTDOWN:
-            time.sleep(1)
-    finally:
-        observer.stop()
-        observer.join()
-        shutdown_manager()
 
 if __name__ == "__main__":
     main()

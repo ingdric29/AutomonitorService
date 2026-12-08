@@ -1,6 +1,4 @@
 import argparse
-import os
-import signal
 import time
 from datetime import datetime
 
@@ -10,12 +8,12 @@ from rich.live import Live
 
 from automonitor.modules.hardware import get_usage
 from automonitor.core.utils import format_runtime
-from automonitor.core.config import load_yaml, save_yaml
+from automonitor.core.config import load_yaml
+from automonitor.core.control import CONTROL_ACTIONS, request_manager
 from automonitor.core.path import CONFIG_DIR
 
 
 APPS_CONFIG = CONFIG_DIR / "apps.yaml"
-APPS_STATUS = CONFIG_DIR / "apps_status.yaml"
 
 console = Console()
 
@@ -58,53 +56,6 @@ def get_usage_cached(pid):
     return cpu, mem
 
 
-# ============================================================
-# UTILIDADES
-# ============================================================
-
-def find_program(data, name):
-    """
-    Busca un programa por nombre dentro de programs.
-    """
-
-    for program in data.get("programs", []):
-
-        if program.get("name") == name:
-            return program
-
-    return None
-
-
-def process_exists(pid):
-    """
-    Comprueba si existe un proceso con el PID indicado.
-    """
-
-    if not pid:
-        return False
-
-    try:
-
-        os.kill(pid, 0)
-        return True
-
-    except ProcessLookupError:
-
-        return False
-
-    except PermissionError:
-
-        return True
-
-    except Exception:
-
-        return False
-
-
-# ============================================================
-# LIST
-# ============================================================
-
 def command_list():
     """
     Muestra los programas configurados en apps.yaml.
@@ -135,7 +86,7 @@ def command_list():
 
         enabled = program.get(
             "enabled",
-            True
+            False
         )
 
         restart = program.get(
@@ -169,288 +120,6 @@ def command_list():
 
     return 0
 
-
-# ============================================================
-# KILL
-# ============================================================
-
-def command_kill(name):
-    """
-    Terminación forzada inmediata del proceso.
-
-    IMPORTANTE:
-    No modifica enabled ni restart.
-    El manager puede detectar posteriormente la terminación
-    como un crash y volver a iniciar el programa.
-    """
-
-    status_data = load_yaml(APPS_STATUS)
-
-    program = find_program(
-        status_data,
-        name
-    )
-
-    if not program:
-
-        console.print(
-            f"[red]Programa no encontrado: {name}[/red]"
-        )
-
-        return 1
-
-    status = program.setdefault(
-        "status",
-        {}
-    )
-
-    pid = status.get("pid")
-
-    if not pid:
-
-        console.print(
-            f"[yellow]{name} no tiene un PID asociado.[/yellow]"
-        )
-
-        return 0
-
-    if not process_exists(pid):
-
-        console.print(
-            f"[yellow]El proceso {name} "
-            f"(PID {pid}) ya no existe.[/yellow]"
-        )
-
-        status["running"] = False
-        status["pid"] = None
-
-        save_yaml(
-            APPS_STATUS,
-            status_data
-        )
-
-        return 0
-
-    console.print(
-        f"[red]Terminando forzosamente[/red] "
-        f"[cyan]{name}[/cyan] "
-        f"(PID {pid})..."
-    )
-
-    try:
-
-        os.kill(
-            pid,
-            signal.SIGKILL
-        )
-
-    except ProcessLookupError:
-
-        console.print(
-            f"[yellow]El proceso ya había terminado.[/yellow]"
-        )
-
-    except Exception as e:
-
-        console.print(
-            f"[red]Error terminando PID {pid}: {e}[/red]"
-        )
-
-        return 1
-
-    status["running"] = False
-    status["pid"] = None
-
-    save_yaml(
-        APPS_STATUS,
-        status_data
-    )
-
-    # Eliminar de la caché
-    _usage_cache.pop(
-        pid,
-        None
-    )
-
-    console.print(
-        f"[green]{name} terminado correctamente.[/green]"
-    )
-
-    return 0
-
-
-# ============================================================
-# ENABLE
-# ============================================================
-
-def command_enable(name):
-    """
-    Habilita un programa en apps.yaml.
-    """
-
-    data = load_yaml(
-        APPS_CONFIG
-    )
-
-    program = find_program(
-        data,
-        name
-    )
-
-    if not program:
-
-        console.print(
-            f"[red]Programa no encontrado: {name}[/red]"
-        )
-
-        return 1
-
-    if program.get(
-        "enabled",
-        False
-    ):
-
-        console.print(
-            f"[yellow]{name} ya está habilitado.[/yellow]"
-        )
-
-        return 0
-
-    program["enabled"] = True
-
-    save_yaml(
-        APPS_CONFIG,
-        data
-    )
-
-    console.print(
-        f"[green]{name} habilitado correctamente.[/green]"
-    )
-
-    return 0
-
-
-# ============================================================
-# DISABLE
-# ============================================================
-
-def command_disable(name):
-    """
-    Deshabilita un programa.
-
-    El manager detectará enabled=false y será quien
-    termine correctamente el proceso.
-    """
-
-    data = load_yaml(
-        APPS_CONFIG
-    )
-
-    program = find_program(
-        data,
-        name
-    )
-
-    if not program:
-
-        console.print(
-            f"[red]Programa no encontrado: {name}[/red]"
-        )
-
-        return 1
-
-    if not program.get(
-        "enabled",
-        False
-    ):
-
-        console.print(
-            f"[yellow]{name} ya está deshabilitado.[/yellow]"
-        )
-
-        return 0
-
-    program["enabled"] = False
-
-    save_yaml(
-        APPS_CONFIG,
-        data
-    )
-
-    console.print(
-        f"[yellow]{name} deshabilitado correctamente.[/yellow]"
-    )
-
-    return 0
-
-
-# ============================================================
-# RESTART
-# ============================================================
-
-def command_restart(name):
-    """
-    Solicita al manager el reinicio del programa.
-
-    El manager se encarga de:
-        1. Detectar restart=true.
-        2. Terminar el proceso.
-        3. Actualizar el estado.
-        4. Poner restart=false.
-        5. Volver a iniciar el programa.
-    """
-
-    data = load_yaml(
-        APPS_CONFIG
-    )
-
-    program = find_program(
-        data,
-        name
-    )
-
-    if not program:
-
-        console.print(
-            f"[red]Programa no encontrado: {name}[/red]"
-        )
-
-        return 1
-
-    if not program.get(
-        "enabled",
-        False
-    ):
-
-        console.print(
-            f"[yellow]{name} está deshabilitado.[/yellow]"
-        )
-
-        console.print(
-            "[yellow]Habilítalo antes de reiniciarlo.[/yellow]"
-        )
-
-        return 1
-
-    # Solicitar reinicio al manager
-    program["restart"] = True
-
-    save_yaml(
-        APPS_CONFIG,
-        data
-    )
-
-    console.print(
-        f"[cyan]Solicitud de reinicio enviada para "
-        f"{name}.[/cyan]"
-    )
-
-    return 0
-
-
-# ============================================================
-# TABLA
-# ============================================================
 
 def build_table(data):
 
@@ -630,13 +299,18 @@ def run_monitor():
 
             try:
 
-                data = load_yaml(
-                    APPS_STATUS
-                )
+                response = request_manager("status")
+                if not response["ok"]:
+                    raise ValueError(response["message"])
 
-                table = build_table(
-                    data
-                )
+                data = response["status"]
+                active_pids = {
+                    row["status"]["pid"] for row in data["programs"]
+                    if row["status"]["running"]
+                }
+                for pid in _usage_cache.keys() - active_pids:
+                    del _usage_cache[pid]
+                table = build_table(data)
 
                 live.update(
                     table,
@@ -664,146 +338,39 @@ def run_monitor():
 # ============================================================
 
 def main():
-
     parser = argparse.ArgumentParser(
         prog="automonitor",
-        description=(
-            "Sistema de monitoreo y "
-            "administración de AutoMonitor."
-        )
+        description="Sistema de monitoreo y administración de AutoMonitor.",
     )
-
-    subparsers = parser.add_subparsers(
-        dest="command"
-    )
-
-    # --------------------------------------------------------
-    # LIST
-    # --------------------------------------------------------
-
-    subparsers.add_parser(
-        "list",
-        help=(
-            "Muestra los programas "
-            "configurados en apps.yaml."
-        )
-    )
-
-    # --------------------------------------------------------
-    # KILL
-    # --------------------------------------------------------
-
-    kill_parser = subparsers.add_parser(
-        "kill",
-        help=(
-            "Termina forzosamente el proceso "
-            "asociado a un programa."
-        )
-    )
-
-    kill_parser.add_argument(
-        "name",
-        help="Nombre del programa."
-    )
-
-    # --------------------------------------------------------
-    # ENABLE
-    # --------------------------------------------------------
-
-    enable_parser = subparsers.add_parser(
-        "enable",
-        help="Habilita un programa."
-    )
-
-    enable_parser.add_argument(
-        "name",
-        help="Nombre del programa."
-    )
-
-    # --------------------------------------------------------
-    # DISABLE
-    # --------------------------------------------------------
-
-    disable_parser = subparsers.add_parser(
-        "disable",
-        help=(
-            "Deshabilita un programa. "
-            "El manager detendrá el proceso."
-        )
-    )
-
-    disable_parser.add_argument(
-        "name",
-        help="Nombre del programa."
-    )
-
-    # --------------------------------------------------------
-    # RESTART
-    # --------------------------------------------------------
-
-    restart_parser = subparsers.add_parser(
-        "restart",
-        help=(
-            "Solicita al manager el reinicio "
-            "de un programa."
-        )
-    )
-
-    restart_parser.add_argument(
-        "name",
-        help="Nombre del programa."
-    )
-
-    # --------------------------------------------------------
-    # PARSE
-    # --------------------------------------------------------
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("list", help="Muestra los programas configurados")
+    descriptions = {
+        "kill": "Termina el proceso supervisado",
+        "enable": "Habilita e inicia un programa",
+        "disable": "Deshabilita y detiene un programa",
+        "restart": "Reinicia un programa",
+    }
+    for action in CONTROL_ACTIONS:
+        command = commands.add_parser(action, help=descriptions[action])
+        command.add_argument("name", help="Nombre del programa")
 
     args = parser.parse_args()
-
-    # --------------------------------------------------------
-    # Sin argumentos = MONITOR
-    # --------------------------------------------------------
-
-    if args.command is None:
-
-        run_monitor()
-
-        return 0
-
-    # --------------------------------------------------------
-    # COMMANDS
-    # --------------------------------------------------------
-
-    if args.command == "list":
-
-        return command_list()
-
-    if args.command == "kill":
-
-        return command_kill(
-            args.name
-        )
-
-    if args.command == "enable":
-
-        return command_enable(
-            args.name
-        )
-
-    if args.command == "disable":
-
-        return command_disable(
-            args.name
-        )
-
-    if args.command == "restart":
-
-        return command_restart(
-            args.name
-        )
-
-    return 0
+    try:
+        if args.command is None:
+            run_monitor()
+            return 0
+        if args.command == "list":
+            return command_list()
+        response = request_manager(args.command, args.name)
+    except OSError as error:
+        console.print(f"Error de comunicación o de archivo: {error}", markup=False)
+        return 1
+    except ValueError as error:
+        console.print(f"Error: {error}", markup=False)
+        return 1
+    console.print(response["message"], markup=False)
+    return 0 if response["ok"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

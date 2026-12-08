@@ -62,6 +62,52 @@ Los comandos de identidad y estado siguen disponibles como `python3 -m automonit
 3. Detén el servicio antes de reemplazar el checkout. Si vas a desinstalar el paquete anterior, usa el intérprete con el que se instaló y confirma antes la ubicación con `python3 -m pip show automonitor`. Instala en la ruta definitiva y restaura los archivos locales en sus directorios equivalentes. El estado de procesos debe regenerarse al arrancar el Manager.
 4. Actualiza las rutas de la unidad según el ejemplo siguiente. Recarga `systemd`, inicia el servicio y comprueba su estado y los programas esperados. Para revertir, detén el servicio, vuelve a colocar la instalación anterior en su ruta original y restaura su unidad antes de iniciarlo.
 
+
+---
+
+## Estado de la actualización para Raspberry Pi
+
+En la rama `reorganizacion-raspberry` se completaron dos etapas:
+
+- **Estructura e instalación.** El código, las aplicaciones y la configuración quedan directamente bajo `/home/pi/automonitor`. La instalación editable conserva `python3 -m automonitor.manager`, `python3 -m automonitor.monitor` y el acceso directo `automonitor` si apunta al Python del entorno virtual. La configuración local de MariaDB queda fuera del seguimiento de Git.
+- **Manager y Monitor.** La CLI pide al Manager que habilite, detenga, reinicie o termine el proceso que supervisa. El Manager es el único que escribe el estado, publica el YAML de forma atómica, aplica altas, bajas y cambios de configuración y conserva la última configuración válida ante un error. Después de cinco fallos consecutivos aplica una pausa de al menos 30 segundos. La CLI devuelve un código distinto de cero cuando una orden falla.
+- **Comprobaciones.** Se verificaron la instalación editable desde un clon limpio y el arranque y cierre de un hijo. Para el control local se probaron las cuatro órdenes, la recarga de varias aplicaciones, la protección contra una segunda instancia, el manejo de un PID obsoleto en el YAML, el reintento ante caídas y el apagado. La disponibilidad funcional de la HMI con hardware real aún debe comprobarse en la Raspberry. `RUNNING` indica que el proceso está vivo. Las órdenes actúan sobre el hijo directo supervisado.
+
+### Actualizar el checkout que ya está instalado
+
+Ejecuta como el usuario del servicio. La instalación editable permite aplicar esta actualización descargando el código en el mismo directorio y reiniciando el Manager. Esta actualización conserva `.venv`, su acceso a paquetes de Raspberry Pi y la configuración local. Si Git detecta un conflicto, resuélvelo antes de reiniciar.
+
+```bash
+(
+  set -eu
+  cd /home/pi/automonitor
+  SERVICIO=automonitor.manager.service
+  RESPALDO=$(mktemp -d "$HOME/automonitor-actualizacion.XXXXXX")
+  git rev-parse HEAD > "$RESPALDO/commit-anterior"
+  cp -p -- config/apps.yaml "$RESPALDO/apps.yaml"
+  printf 'Respaldo: %s\n' "$RESPALDO"
+
+  git fetch origin reorganizacion-raspberry
+  git merge --ff-only FETCH_HEAD
+  git log -1 --oneline
+
+  .venv/bin/python3 -c 'from automonitor.core.control import request_manager'
+  .venv/bin/python3 -m automonitor.monitor list
+
+  sudo systemctl restart "$SERVICIO"
+)
+```
+
+Verifica el servicio, el estado de las aplicaciones y que la HMI vuelva a mostrarse:
+
+```bash
+sudo systemctl status automonitor.manager.service --no-pager
+sudo journalctl -u automonitor.manager.service -n 40 --no-pager
+cat /home/pi/automonitor/config/apps_status.yaml
+```
+
+Si necesitas volver a la revisión anterior, detén el servicio, usa `git switch --detach` con el SHA guardado en `commit-anterior` y vuelve a iniciar el servicio. Si Git detecta cambios locales en conflicto, conserva esos archivos antes de continuar.
+
 ---
 
 ## ⚙️ Gestor de Aplicaciones (`manager.py`)
@@ -108,9 +154,9 @@ RestartSec=10
 # Prioridad de proceso
 Nice=-5
 
-# Redirección de logs (gestionados internamente por logmanager.py)
-StandardOutput=null
-StandardError=null
+# Registra la salida de los programas supervisados
+StandardOutput=journal
+StandardError=journal
 
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=/home/pi/automonitor/.venv/bin:/usr/local/bin:/usr/bin:/bin
@@ -160,6 +206,12 @@ sudo systemctl status automonitor.manager.service
 ---
 
 ## 📊 Monitor de Aplicaciones e Interfaz CLI (`monitor.py`)
+
+Ejecuta el Monitor con el mismo usuario Unix y la misma configuración que el Manager. El Manager recibe las órdenes por un socket local en `config/`. El Monitor interactivo muestra el estado del Manager activo y `list` lee el catálogo aunque el servicio esté detenido. Los comandos de control indican su resultado y devuelven un código distinto de cero si fallan.
+
+`kill` termina el proceso supervisado. Si el programa sigue habilitado, el Manager puede volver a iniciarlo. Usa `disable` para dejarlo detenido. El estado indica que el proceso existe. Para saber si la aplicación presta su función, comprueba sus propios indicadores.
+
+Si tu unidad existente descarta la salida, configura `StandardOutput=journal` y `StandardError=journal` para ver fallos de arranque de los hijos con `journalctl -u automonitor.manager.service`.
 
 `monitor.py` es la herramienta de depuración, monitoreo y control en línea de comandos (CLI). Permite supervisar en tiempo real el consumo de CPU, memoria RAM, hora de inicio y tiempo de ejecución (*uptime*) de cada aplicación, así como enviar órdenes al gestor.
 
