@@ -2,11 +2,12 @@ import argparse
 import time
 from datetime import datetime
 
+import psutil
 from rich.console import Console
 from rich.table import Table
 from rich.live import Live
+from rich.text import Text
 
-from automonitor.modules.hardware import get_usage
 from automonitor.core.utils import format_runtime
 from automonitor.core.config import load_yaml
 from automonitor.core.control import CONTROL_ACTIONS, request_manager
@@ -18,42 +19,30 @@ APPS_CONFIG = CONFIG_DIR / "apps.yaml"
 console = Console()
 
 
-# ============================================================
-# CACHE CPU / RAM
-# ============================================================
+class ProcessMetrics:
+    def __init__(self):
+        self.samples = {}
 
-_usage_cache = {}
-CACHE_TTL = 2
+    def sample(self, pid, started):
+        if not pid:
+            return "-", "-"
+        try:
+            process = psutil.Process(pid)
+            identity = (pid, started, process.create_time())
+            with process.oneshot():
+                times = process.cpu_times()
+                cpu_seconds = times.user + times.system
+                memory = process.memory_info().rss
+        except psutil.Error:
+            return "-", "-"
 
-
-def get_usage_cached(pid):
-    """
-    Obtiene CPU y RAM utilizando una caché temporal.
-    """
-
-    if not pid:
-        return "0%", "0MB"
-
-    now = time.time()
-
-    cached = _usage_cache.get(pid)
-
-    if cached and now - cached["time"] < CACHE_TTL:
-        return cached["cpu"], cached["mem"]
-
-    try:
-        cpu, mem = get_usage(pid)
-
-    except Exception:
-        cpu, mem = "0%", "0MB"
-
-    _usage_cache[pid] = {
-        "cpu": cpu,
-        "mem": mem,
-        "time": now
-    }
-
-    return cpu, mem
+        now = time.monotonic()
+        previous = self.samples.get(identity)
+        self.samples[identity] = (now, cpu_seconds)
+        cpu = "-"
+        if previous and now > previous[0]:
+            cpu = f"{max(0, (cpu_seconds - previous[1]) / (now - previous[0])):.1%}"
+        return cpu, f"{memory / (1024 * 1024):.1f} MB"
 
 
 def command_list():
@@ -121,221 +110,82 @@ def command_list():
     return 0
 
 
-def build_table(data):
+PHASES = {
+    "running": ("RUNNING", "green"),
+    "ready": ("ACTIVO", "green"),
+    "starting": ("ESPERANDO SEÑAL", "cyan"),
+    "stale": ("SIN ACTIVIDAD", "yellow"),
+    "retrying": ("REINTENTO", "yellow"),
+    "disabled": ("DESHABILITADO", "dim"),
+    "stopped": ("DETENIDO", "red"),
+}
 
-    programs = data.get(
-        "programs",
-        []
-    )
 
-    table = Table(
-        title="Monitor de Programas",
-        expand=True
-    )
-
-    table.add_column(
-        "Programa",
-        style="cyan",
-        no_wrap=True
-    )
-
-    table.add_column(
-        "Estado",
-        justify="center"
-    )
-
-    table.add_column(
-        "PID",
-        justify="center"
-    )
-
-    table.add_column(
-        "CPU",
-        justify="right"
-    )
-
-    table.add_column(
-        "RAM",
-        justify="right"
-    )
-
-    table.add_column(
-        "Inicio"
-    )
-
-    table.add_column(
-        "Tiempo",
-        justify="right"
-    )
+def build_table(data, metrics):
+    table = Table(title="Monitor de Programas", expand=True)
+    table.add_column("Programa", style="cyan", no_wrap=True)
+    table.add_column("Estado", justify="center")
+    table.add_column("PID", justify="center")
+    table.add_column("CPU", justify="right")
+    table.add_column("RAM", justify="right")
+    table.add_column("Inicio")
+    table.add_column("Tiempo", justify="right")
+    table.add_column("Salida / error", overflow="fold")
 
     rows = []
-
-    for program in programs:
-
-        name = program.get(
-            "name",
-            "N/A"
+    active_pids = set()
+    for program in data.get("programs", []):
+        status = program["status"]
+        running = status.get("running", False)
+        pid = status.get("pid") if running else None
+        started = status.get("last_start")
+        if pid:
+            active_pids.add(pid)
+        cpu, mem = metrics.sample(pid, started)
+        runtime, elapsed = format_runtime(started) if running and started else ("-", 0)
+        phase = status.get("phase", "running" if running else "stopped")
+        label, color = PHASES.get(phase, PHASES["stopped"])
+        issue = status.get("last_error")
+        exit_code = status.get("last_exit_code")
+        if not issue and exit_code is not None:
+            issue = f"Salida {exit_code}"
+        cells = (
+            Text(program["name"]), Text(label, style=color), str(pid) if pid else "-",
+            cpu, mem, started or "-", runtime, Text(issue or "-"),
         )
+        rows.append(((not running, -elapsed), cells))
 
-        status = program.get(
-            "status",
-            {}
-        )
+    for identity in list(metrics.samples):
+        if identity[0] not in active_pids or metrics.samples[identity][0] < time.monotonic() - 5:
+            del metrics.samples[identity]
+    for _, cells in sorted(rows, key=lambda row: row[0]):
+        table.add_row(*cells)
 
-        running = status.get(
-            "running",
-            False
-        )
-
-        pid = status.get(
-            "pid"
-        )
-
-        last_start = status.get(
-            "last_start"
-        )
-
-        # ----------------------------------------------------
-        # Runtime
-        # ----------------------------------------------------
-
-        if running and last_start:
-
-            runtime_str, runtime_sec = (
-                format_runtime(
-                    last_start
-                )
-            )
-
-        else:
-
-            runtime_str = "0s"
-            runtime_sec = 0
-
-        # ----------------------------------------------------
-        # CPU / RAM
-        # ----------------------------------------------------
-
-        cpu, mem = get_usage_cached(
-            pid
-        )
-
-        # ----------------------------------------------------
-        # Estado
-        # ----------------------------------------------------
-
-        if running:
-
-            estado = "[green]RUNNING[/green]"
-
-        else:
-
-            estado = "[red]STOPPED[/red]"
-
-        rows.append({
-            "name": name,
-            "running": running,
-            "pid": str(pid) if pid else "N/A",
-            "cpu": cpu,
-            "mem": mem,
-            "start": (
-                last_start
-                if last_start
-                else "N/A"
-            ),
-            "runtime": runtime_str,
-            "runtime_sec": runtime_sec,
-            "estado": estado
-        })
-
-    # --------------------------------------------------------
-    # Orden
-    # --------------------------------------------------------
-
-    rows.sort(
-        key=lambda x: (
-            not x["running"],
-            -x["runtime_sec"]
-        )
-    )
-
-    # --------------------------------------------------------
-    # Filas
-    # --------------------------------------------------------
-
-    for row in rows:
-
-        table.add_row(
-            row["name"],
-            row["estado"],
-            row["pid"],
-            row["cpu"],
-            row["mem"],
-            row["start"],
-            row["runtime"]
-        )
-
-    table.caption = (
-        f"Actualizado: "
-        f"{datetime.now().strftime('%H:%M:%S')}"
-    )
-
+    error = data.get("config_error")
+    if error:
+        table.caption = Text(f"Configuración anterior en uso: {error}", style="yellow")
+    else:
+        table.caption = f"Actualizado: {datetime.now():%H:%M:%S}"
     return table
 
 
-# ============================================================
-# MONITOR
-# ============================================================
-
 def run_monitor():
-
-    with Live(
-        console=console,
-        screen=True,
-        auto_refresh=False
-    ) as live:
-
+    metrics = ProcessMetrics()
+    with Live(console=console, screen=True, auto_refresh=False) as live:
         while True:
-
             try:
-
-                response = request_manager("status")
+                response = request_manager("status", timeout=1)
                 if not response["ok"]:
                     raise ValueError(response["message"])
-
-                data = response["status"]
-                active_pids = {
-                    row["status"]["pid"] for row in data["programs"]
-                    if row["status"]["running"]
-                }
-                for pid in _usage_cache.keys() - active_pids:
-                    del _usage_cache[pid]
-                table = build_table(data)
-
-                live.update(
-                    table,
-                    refresh=True
-                )
-
-                time.sleep(1)
-
+                view = build_table(response["status"], metrics)
+            except (OSError, ValueError) as error:
+                metrics.samples.clear()
+                view = Text(f"Manager no disponible: {error}", style="yellow")
             except KeyboardInterrupt:
-
                 break
+            live.update(view, refresh=True)
+            time.sleep(1)
 
-            except Exception as e:
-
-                live.update(
-                    f"[red]Error: {e}[/red]",
-                    refresh=True
-                )
-
-                time.sleep(2)
-
-
-# ============================================================
-# CLI
-# ============================================================
 
 def main():
     parser = argparse.ArgumentParser(
@@ -357,7 +207,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.command is None:
-            run_monitor()
+            try:
+                run_monitor()
+            except KeyboardInterrupt:
+                pass
             return 0
         if args.command == "list":
             return command_list()

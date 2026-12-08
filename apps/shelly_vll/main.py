@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 
 import time
 
@@ -31,6 +33,7 @@ def cargar_configuracion():
 
 def iniciar_monitoreo():
     logger.info("Iniciando monitoreo Shelly VLL.")
+    heartbeat = os.environ.get("AUTOMONITOR_HEARTBEAT")
 
     fallo_modbus_reportado = False
     fallo_lectura_reportado = False
@@ -187,6 +190,12 @@ def iniciar_monitoreo():
                         fallo_bd_reportado = True
 
                     break
+
+                if heartbeat:
+                    try:
+                        Path(heartbeat).touch(exist_ok=True)
+                    except OSError as error:
+                        logger.warning("No se pudo actualizar el indicador de salud: %s", error)
 
                 if fallo_bd_reportado:
                     logger.info(

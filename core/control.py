@@ -11,9 +11,9 @@ MAX_REQUEST = 4096
 MAX_RESPONSE = 1024 * 1024
 
 
-def request_manager(action, name=None):
+def request_manager(action, name=None, *, timeout=8):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(8)
+        client.settimeout(timeout)
         client.connect(str(CONTROL_SOCKET))
         client.sendall(json.dumps({"action": action, "name": name}).encode() + b"\n")
         with client.makefile("rb") as stream:

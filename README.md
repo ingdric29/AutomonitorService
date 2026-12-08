@@ -67,11 +67,13 @@ Los comandos de identidad y estado siguen disponibles como `python3 -m automonit
 
 ## Estado de la actualización para Raspberry Pi
 
-En la rama `reorganizacion-raspberry` se completaron dos etapas:
+En la rama `reorganizacion-raspberry` se completaron estas etapas:
 
 - **Estructura e instalación.** El código, las aplicaciones y la configuración quedan directamente bajo `/home/pi/automonitor`. La instalación editable conserva `python3 -m automonitor.manager`, `python3 -m automonitor.monitor` y el acceso directo `automonitor` si apunta al Python del entorno virtual. La configuración local de MariaDB queda fuera del seguimiento de Git.
 - **Manager y Monitor.** La CLI pide al Manager que habilite, detenga, reinicie o termine el proceso que supervisa. El Manager es el único que escribe el estado, publica el YAML de forma atómica, aplica altas, bajas y cambios de configuración y conserva la última configuración válida ante un error. Después de cinco fallos consecutivos aplica una pausa de al menos 30 segundos. La CLI devuelve un código distinto de cero cuando una orden falla.
-- **Comprobaciones.** Se verificaron la instalación editable desde un clon limpio y el arranque y cierre de un hijo. Para el control local se probaron las cuatro órdenes, la recarga de varias aplicaciones, la protección contra una segunda instancia, el manejo de un PID obsoleto en el YAML, el reintento ante caídas y el apagado. La disponibilidad funcional de la HMI con hardware real aún debe comprobarse en la Raspberry. `RUNNING` indica que el proceso está vivo. Las órdenes actúan sobre el hijo directo supervisado.
+- **Descendientes y observabilidad.** Cada aplicación arranca en un grupo propio. El Manager señaliza ese grupo al terminar o reiniciar el proceso, incluso si el líder sale antes. El Monitor muestra reintentos, programas deshabilitados, actividad caducada y pérdida de conexión. La CPU se mide a partir de dos muestras sin espera por proceso.
+- **Comprobación de actividad.** Shelly puede emitir una señal después de guardar una muestra correctamente. La señal es opcional y el Manager la interpreta solo cuando se configura `heartbeat_timeout`. La HMI local todavía necesita emitir su propia señal si quieres comprobar su actividad desde el Monitor.
+- **Pruebas de Cloud.** Se verificaron la instalación editable y su actualización, las cuatro órdenes de control, la recarga de varias aplicaciones y el rechazo de una segunda instancia. Para esta ronda se probó la limpieza de descendientes al salir el padre, al reiniciar, al forzar una terminación, al deshabilitar y al apagar. También se comprobó la caducidad y recuperación de la señal, la tabla y la emisión de Shelly con un guardado simulado. Queda por validar la HMI y el medidor físicos en Raspberry Pi.
 
 ### Actualizar el checkout que ya está instalado
 
@@ -105,6 +107,8 @@ sudo systemctl status automonitor.manager.service --no-pager
 sudo journalctl -u automonitor.manager.service -n 40 --no-pager
 cat /home/pi/automonitor/config/apps_status.yaml
 ```
+
+Tras arrancar, abre `automonitor` sin argumentos como el usuario que ejecuta el servicio. Comprueba que la CPU aparece a partir del segundo refresco. Confirma por separado que la HMI se muestra en pantalla y que las lecturas de Shelly siguen actualizándose. Si habilitas la comprobación de actividad de Shelly, espera a que se guarde una muestra para ver `ACTIVO` en el Monitor.
 
 Si necesitas volver a la revisión anterior, detén el servicio, usa `git switch --detach` con el SHA guardado en `commit-anterior` y vuelve a iniciar el servicio. Si Git detecta cambios locales en conflicto, conserva esos archivos antes de continuar.
 
@@ -164,6 +168,7 @@ Environment=PATH=/home/pi/automonitor/.venv/bin:/usr/local/bin:/usr/bin:/bin
 # Cierre limpio
 TimeoutStopSec=30
 KillSignal=SIGINT
+KillMode=control-group
 
 # Protecciones de seguridad
 NoNewPrivileges=false
@@ -175,6 +180,10 @@ OOMScoreAdjust=-1000
 [Install]
 WantedBy=multi-user.target
 ```
+
+En una unidad existente, conserva las rutas, el usuario y las demás opciones locales. Usa `KillMode=control-group` para que systemd limpie los procesos de la unidad si el Manager falla o se agota el tiempo de apagado. `Restart=on-failure` permite que systemd arranque de nuevo el supervisor.
+
+Para diagnosticar un fallo en la HMI, comprueba que la unidad tenga `StandardOutput=journal` y `StandardError=journal`. Después de recargar y reiniciar la unidad, consulta `sudo journalctl -u automonitor.manager.service -b -n 100 --no-pager`. Los errores de imports, acceso a hardware o inicialización gráfica aparecerán ahí si la aplicación los escribe en su salida.
 
 #### 3. Habilitación y gestión del servicio
 
@@ -211,7 +220,16 @@ Ejecuta el Monitor con el mismo usuario Unix y la misma configuración que el Ma
 
 `kill` termina el proceso supervisado. Si el programa sigue habilitado, el Manager puede volver a iniciarlo. Usa `disable` para dejarlo detenido. El estado indica que el proceso existe. Para saber si la aplicación presta su función, comprueba sus propios indicadores.
 
-Si tu unidad existente descarta la salida, configura `StandardOutput=journal` y `StandardError=journal` para ver fallos de arranque de los hijos con `journalctl -u automonitor.manager.service`.
+El Monitor muestra programas deshabilitados, en espera de reintento y en ejecución, junto con la última incidencia conocida. La CPU se calcula con dos muestras sucesivas, sin una espera por cada PID. La primera muestra queda sin porcentaje.
+
+#### Comprobación de actividad por aplicación
+
+Agrega `heartbeat_timeout: 120` a la entrada de Shelly en tu `config/apps.yaml` local si usas el intervalo de muestreo predeterminado. Si lo cambiaste, elige un límite mayor que el intervalo y que el tiempo habitual de lectura y guardado. Shelly actualiza su indicador después de guardar una muestra con éxito.
+
+El Monitor muestra `ESPERANDO SEÑAL` hasta recibir la primera actualización, `ACTIVO` al recibir actividad reciente y `SIN ACTIVIDAD` cuando vence el plazo. La señal sirve para diagnosticar y no provoca reinicios. Sin ese parámetro, `RUNNING` sigue indicando únicamente que el proceso está vivo.
+
+Para que una HMI local use este mecanismo, su código debe actualizar el archivo indicado por `AUTOMONITOR_HEARTBEAT` solo después de inicializar la pantalla y mientras el ciclo gráfico siga funcionando. La HMI instalada localmente requiere esa integración antes de activar el parámetro para ella.
+
 
 `monitor.py` es la herramienta de depuración, monitoreo y control en línea de comandos (CLI). Permite supervisar en tiempo real el consumo de CPU, memoria RAM, hora de inicio y tiempo de ejecución (*uptime*) de cada aplicación, así como enviar órdenes al gestor.
 

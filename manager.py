@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import yaml
 
@@ -58,6 +59,7 @@ class Program:
     directory: str
     enabled: bool
     delay: float
+    heartbeat_timeout: float | None
 
 
 def parse_config(content):
@@ -85,7 +87,10 @@ def parse_config(content):
             raise ValueError(f"{name}: restart_delay debe ser un número no negativo")
         if any(type(row.get(key, False)) is not bool for key in ("enabled", "restart")):
             raise ValueError(f"{name}: enabled y restart deben ser booleanos")
-        programs[name] = Program(args, directory, row.get("enabled", False), delay)
+        timeout = row.get("heartbeat_timeout")
+        if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout < math.inf):
+            raise ValueError(f"{name}: heartbeat_timeout debe ser un número positivo")
+        programs[name] = Program(args, directory, row.get("enabled", False), delay, timeout)
     return data, programs
 
 
@@ -99,15 +104,30 @@ class Worker:
     started_at: float = 0
     ready_at: float = 0
     failures: int = 0
+    heartbeat: Path | None = None
+    heartbeat_stamp: int = 0
+    heartbeat_seen: float | None = None
 
     def start(self, name):
         try:
+            env = os.environ.copy()
+            env.pop("AUTOMONITOR_HEARTBEAT", None)
+            if self.settings.heartbeat_timeout is not None:
+                fd, path = tempfile.mkstemp(prefix=".manager-heartbeat-", dir=CONFIG_DIR)
+                self.heartbeat = Path(path)
+                os.close(fd)
+                self.heartbeat_stamp = self.heartbeat.stat().st_mtime_ns
+                self.heartbeat_seen = None
+                env["AUTOMONITOR_HEARTBEAT"] = path
             self.process = subprocess.Popen(
                 self.settings.command,
                 cwd=APPS_DIR / self.settings.directory,
                 stdin=subprocess.DEVNULL,
+                env=env,
+                start_new_session=True,
             )
         except (OSError, ValueError) as error:
+            self.clear_heartbeat()
             self.last_error = str(error)
             self.schedule_retry()
             logger.error("%s: no se pudo iniciar: %s", name, error)
@@ -125,33 +145,66 @@ class Worker:
             delay = max(delay, 30)
         self.ready_at = time.monotonic() + delay
 
-    def reap(self, name):
+    def clear_heartbeat(self):
+        if self.heartbeat is not None:
+            self.heartbeat.unlink(missing_ok=True)
+            self.heartbeat = None
+
+    def phase(self):
+        now = time.monotonic()
         if self.process is None:
-            return
-        code = self.process.poll()
-        if code is None:
-            return
+            if not self.settings.enabled:
+                return "disabled"
+            return "retrying" if now < self.ready_at else "stopped"
+        if self.heartbeat is None:
+            return "running"
+
+        try:
+            stamp = self.heartbeat.stat().st_mtime_ns
+        except FileNotFoundError:
+            stamp = self.heartbeat_stamp
+        if stamp != self.heartbeat_stamp:
+            self.heartbeat_stamp = stamp
+            self.heartbeat_seen = now
+        if self.heartbeat_seen is not None:
+            return "ready" if now - self.heartbeat_seen < self.settings.heartbeat_timeout else "stale"
+        return "starting" if now - self.started_at < self.settings.heartbeat_timeout else "stale"
+
+    def signal_group(self, sig):
+        try:
+            os.killpg(self.process.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def collect_exit(self):
+        # Keep the leader unreaped until the last group signal, so its PID
+        # cannot be reused as the ID of another process group.
+        self.signal_group(signal.SIGKILL)
+        self.last_exit_code = self.process.wait(timeout=STOP_SECONDS)
         self.process = None
-        self.last_exit_code = code
+        self.clear_heartbeat()
+
+    def exited(self):
+        return os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+    def reap(self, name):
+        if self.process is None or not self.exited():
+            return
+        self.collect_exit()
         if time.monotonic() - self.started_at >= STABLE_SECONDS:
             self.failures = 0
         self.schedule_retry()
-        logger.warning("%s: terminó con código %s", name, code)
+        logger.warning("%s: terminó con código %s", name, self.last_exit_code)
 
     def stop(self, force=False):
-        process = self.process
-        if process is None:
+        if self.process is None:
             return
-        if force:
-            process.kill()
-        else:
-            process.terminate()
-        try:
-            self.last_exit_code = process.wait(timeout=STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            self.last_exit_code = process.wait(timeout=STOP_SECONDS)
-        self.process = None
+        if not force:
+            self.signal_group(signal.SIGTERM)
+            deadline = time.monotonic() + STOP_SECONDS
+            while not self.exited() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.collect_exit()
 
     def clear_retry(self):
         self.failures = 0
@@ -202,6 +255,7 @@ class Manager:
                 if not settings.enabled or (
                     previous.command != settings.command
                     or previous.directory != settings.directory
+                    or previous.heartbeat_timeout != settings.heartbeat_timeout
                 ):
                     worker.stop()
                 worker.settings = settings
@@ -228,7 +282,7 @@ class Manager:
         self.publish_status()
 
     def status(self):
-        return {"programs": [
+        return {"config_error": self.config_error, "programs": [
             {"name": name, "status": {
                 "running": worker.process is not None,
                 "pid": worker.process.pid if worker.process else None,
@@ -236,6 +290,7 @@ class Manager:
                 "last_exit_code": worker.last_exit_code,
                 "last_error": worker.last_error,
                 "enabled": worker.settings.enabled,
+                "phase": worker.phase(),
             }}
             for name, worker in self.workers.items()
         ]}
@@ -325,6 +380,8 @@ class Manager:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise SystemExit("Ya hay un Manager activo para este directorio")
+            for heartbeat in CONFIG_DIR.glob(".manager-heartbeat-*"):
+                heartbeat.unlink(missing_ok=True)
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
                 if CONTROL_SOCKET.is_socket():
                     CONTROL_SOCKET.unlink()

@@ -8,3 +8,4 @@ __pycache__/
 /config/db_config.yaml
 /config/.manager.sock
 /config/.manager.lock
+/config/.manager-heartbeat-*
