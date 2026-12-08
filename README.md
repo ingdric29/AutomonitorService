@@ -320,3 +320,7 @@ automonitor restart <nombre_app>
 ### 1. Apagado y recuperación bajo systemd
 
 El Manager envía la señal de cierre a todos los grupos activos antes de esperar. Comparte el plazo de gracia y, si hace falta, fuerza el cierre de los grupos pendientes antes de recogerlos. La unidad debe conservar `KillMode=control-group` y `Restart=on-failure` para recuperar una caída abrupta. Falta comprobar ese escenario con la unidad y el hardware de la Raspberry.
+
+### 2. Diagnóstico de la HMI local
+
+`scripts/check_hmi.py` localiza el módulo de la HMI sin ejecutar su entrada, muestra los imports de primer nivel visibles para el intérprete y las variables gráficas de la sesión desde la que se ejecuta. Incluye imports opcionales o condicionales que aparezcan en el archivo. La unidad puede tener un entorno distinto al de la terminal. Usa el diario de la unidad para confirmar errores reales de importación y arranque. La validación de pantalla y la integración de actividad requieren la HMI local de la Raspberry.
