@@ -1,8 +1,0 @@
-pyproject.toml
-automonitor/automonitor.py
-automonitor/manager.py
-automonitor/monitor.py
-automonitor.egg-info/PKG-INFO
-automonitor.egg-info/SOURCES.txt
-automonitor.egg-info/dependency_links.txt
-automonitor.egg-info/top_level.txt

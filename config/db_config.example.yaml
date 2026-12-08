@@ -1,0 +1,8 @@
+mysql:
+  user: automonitor
+  password: ""
+  host: localhost
+  database: automonitor
+
+nombre_bd: automonitor
+limite_tabla_mb: 100

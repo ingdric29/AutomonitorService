@@ -1,0 +1,16 @@
+/home/pi/automonitor
+├── apps/
+├── config/
+├── core/
+├── device/
+├── logs/
+├── modules/
+├── scripts/
+├── automonitor_esquema.jpg
+├── logmanager.py
+├── manager.py
+├── monitor.py
+├── paquetes_apt.txt
+├── pyproject.toml
+├── README.md
+└── requirements.txt

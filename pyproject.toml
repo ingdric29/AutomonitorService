@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "automonitor"
+version = "0.1.0"
+dependencies = [
+    "PyYAML==6.0.2",
+    "psutil==7.0.0",
+    "rich==13.9.4",
+    "watchdog==6.0.0",
+]
+
+[project.optional-dependencies]
+telemetry = [
+    "mysql-connector-python==9.7.0",
+    "numpy==2.2.4",
+    "pymodbus==3.13.1",
+]
+
+[tool.setuptools]
+include-package-data = false
+packages = [
+    "automonitor",
+    "automonitor.automonitor",
+    "automonitor.apps",
+    "automonitor.apps.health_monitor",
+    "automonitor.apps.shelly_vll",
+    "automonitor.core",
+    "automonitor.modules",
+]
+
+[tool.setuptools.package-dir]
+automonitor = "."
+"automonitor.automonitor" = "device"
