@@ -328,3 +328,7 @@ El Manager envía la señal de cierre a todos los grupos activos antes de espera
 ### 3. Órdenes largas y estado del Monitor
 
 El Manager acepta una orden de control por vez, devuelve un identificador y mantiene el estado consultable mientras la ejecuta. La vista indica cuándo el Manager está ocupado. La CLI espera el resultado y devuelve error si la orden falla. Si pierde la comunicación después de la aceptación, informa que el resultado quedó sin confirmar. Una consulta de estado durante una orden muestra la última instantánea publicada.
+
+### 4. Validación del catálogo y conflictos de escritura
+
+`automonitor validate [ruta]` comprueba la estructura del YAML y los campos de cada programa antes de aplicarlo. Usa el mismo validador del Manager y funciona con el servicio detenido. No arranca ejecutables ni verifica sus dependencias. Antes de reemplazar el YAML, el Manager compara su contenido con la versión leída. Si detecta una edición intermedia, rechaza la escritura. Una edición manual externa aún puede coincidir con la última operación de reemplazo, así que evita editar el catálogo mientras se envían órdenes de habilitación o deshabilitación.

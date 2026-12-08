@@ -1,8 +1,10 @@
 import argparse
 import time
 from datetime import datetime
+from pathlib import Path
 
 import psutil
+import yaml
 from rich.console import Console
 from rich.table import Table
 from rich.live import Live
@@ -12,6 +14,7 @@ from automonitor.core.utils import format_runtime
 from automonitor.core.config import load_yaml
 from automonitor.core.control import CONTROL_ACTIONS, request_manager, run_command
 from automonitor.core.path import CONFIG_DIR
+from automonitor.core.programs import parse_config
 
 
 APPS_CONFIG = CONFIG_DIR / "apps.yaml"
@@ -196,6 +199,8 @@ def main():
     )
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("list", help="Muestra los programas configurados")
+    validate = commands.add_parser("validate", help="Valida un catálogo sin aplicarlo")
+    validate.add_argument("path", nargs="?", type=Path, default=APPS_CONFIG)
     descriptions = {
         "kill": "Termina el proceso supervisado",
         "enable": "Habilita e inicia un programa",
@@ -216,6 +221,10 @@ def main():
             return 0
         if args.command == "list":
             return command_list()
+        if args.command == "validate":
+            _, programs = parse_config(args.path.read_bytes())
+            console.print(f"Configuración válida: {len(programs)} programa(s)")
+            return 0
         response = run_command(
             args.command, args.name,
             lambda operation: console.print(f"Orden aceptada: {operation}", markup=False),
@@ -223,7 +232,7 @@ def main():
     except OSError as error:
         console.print(f"Error de comunicación o de archivo: {error}", markup=False)
         return 1
-    except ValueError as error:
+    except (ValueError, yaml.YAMLError) as error:
         console.print(f"Error: {error}", markup=False)
         return 1
     console.print(response["message"], markup=False)

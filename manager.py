@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import fcntl
 import json
-import math
 import os
-import shlex
 import signal
 import socket
 import stat
@@ -26,6 +24,7 @@ import yaml
 from automonitor.core.control import CONTROL_ACTIONS, CONTROL_SOCKET, MAX_REQUEST
 from automonitor.core.logging import setup_logger
 from automonitor.core.path import APPS_DIR, CONFIG_DIR, LOG_DIR
+from automonitor.core.programs import Program, parse_config
 from automonitor.core.utils import get_timestamp
 
 APPS_CONFIG = CONFIG_DIR / "apps.yaml"
@@ -37,7 +36,7 @@ STABLE_SECONDS = 60
 STOP_SECONDS = 3
 
 
-def publish_yaml(path, data):
+def publish_yaml(path, data, *, expected=None):
     """Replace a complete document without exposing a partial write."""
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
@@ -51,51 +50,12 @@ def publish_yaml(path, data):
             yaml.safe_dump(data, stream, sort_keys=False, allow_unicode=True)
             stream.flush()
             os.fsync(stream.fileno())
+            if expected is not None and path.read_bytes() != expected:
+                raise ValueError(f"{path.name} cambió durante la escritura. Vuelve a intentar")
             os.replace(temporary, path)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
-
-
-@dataclass(frozen=True)
-class Program:
-    command: tuple
-    directory: str
-    enabled: bool
-    delay: float
-    heartbeat_timeout: float | None
-
-
-def parse_config(content):
-    data = yaml.safe_load(content)
-    if not isinstance(data, dict) or not isinstance(data.get("programs"), list):
-        raise ValueError("apps.yaml debe contener una lista programs")
-
-    programs = {}
-    for row in data["programs"]:
-        if not isinstance(row, dict):
-            raise ValueError("Cada programa debe ser un mapa")
-        name = row.get("name")
-        if not isinstance(name, str) or not name.strip() or name in programs:
-            raise ValueError(f"Nombre de programa inválido o duplicado: {name!r}")
-
-        command = row.get("cmd")
-        directory = row.get("cwd", ".")
-        delay = row.get("restart_delay", 5)
-        if not isinstance(command, str) or not isinstance(directory, str):
-            raise ValueError(f"{name}: cmd y cwd deben ser cadenas")
-        args = tuple(shlex.split(command))
-        if not args or not args[0] or not directory or "\0" in command or "\0" in directory:
-            raise ValueError(f"{name}: cmd o cwd inválido")
-        if type(delay) not in (int, float) or not 0 <= delay < math.inf:
-            raise ValueError(f"{name}: restart_delay debe ser un número no negativo")
-        if any(type(row.get(key, False)) is not bool for key in ("enabled", "restart")):
-            raise ValueError(f"{name}: enabled y restart deben ser booleanos")
-        timeout = row.get("heartbeat_timeout")
-        if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout < math.inf):
-            raise ValueError(f"{name}: heartbeat_timeout debe ser un número positivo")
-        programs[name] = Program(args, directory, row.get("enabled", False), delay, timeout)
-    return data, programs
 
 
 @dataclass
@@ -244,12 +204,14 @@ class Manager:
 
         pending = [row for row in config["programs"] if row.get("restart")]
         if pending:
-            if APPS_CONFIG.read_bytes() != content:
-                return
             for row in pending:
                 row["restart"] = False
-            publish_yaml(APPS_CONFIG, config)
-            content = APPS_CONFIG.read_bytes()
+            try:
+                publish_yaml(APPS_CONFIG, config, expected=content)
+            except (OSError, ValueError) as error:
+                logger.warning("Se aplazó la actualización de apps.yaml: %s", error)
+                return
+            content = yaml.safe_dump(config, sort_keys=False, allow_unicode=True).encode()
 
         for name in self.workers.keys() - programs.keys():
             self.workers[name].stop()
@@ -320,8 +282,6 @@ class Manager:
         if action in ("enable", "disable"):
             if self.config_error:
                 raise ValueError("Corrige apps.yaml antes de cambiar la configuración")
-            if APPS_CONFIG.read_bytes() != self.config_content:
-                raise ValueError("apps.yaml cambió durante la solicitud. Vuelve a intentar")
             enabled = action == "enable"
             config = {
                 **self.config,
@@ -330,7 +290,7 @@ class Manager:
                     for row in self.config["programs"]
                 ],
             }
-            publish_yaml(APPS_CONFIG, config)
+            publish_yaml(APPS_CONFIG, config, expected=self.config_content)
             self.reload()
             worker = self.workers[name]
             if not enabled:
