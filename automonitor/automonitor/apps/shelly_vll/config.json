@@ -1,0 +1,20 @@
+
+{
+    "conexion": {
+        "ip": "192.168.88.14",
+        "puerto": 502,
+        "unit_id": 255,
+        "timeout": 3
+    },
+    "dispositivo_info": {
+        "id": 51,
+        "concentrador": "TOMOG-AA02",
+        "nombre": "MedidorPpal"
+    },
+    "registros": {
+        "voltajes": [1020, 1040, 1060],
+        "corrientes": [1022, 1042, 1062],
+        "factores_potencia": [1028, 1048, 1068]
+    },
+    "muestreo_segundos": 30
+}

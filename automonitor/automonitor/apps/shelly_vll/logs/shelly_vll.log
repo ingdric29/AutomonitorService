@@ -1,0 +1,100 @@
+2026-10-20 11:53:19,310 [INFO] shelly_vll: Iniciando monitoreo Shelly VLL.
+2026-10-20 11:53:27,013 [INFO] shelly_vll: Monitoreo detenido por el usuario.
+2026-10-20 11:53:27,013 [INFO] shelly_vll: Monitoreo finalizado.
+2026-10-20 11:55:32,760 [INFO] shelly_vll: Iniciando monitoreo Shelly VLL.
+2026-10-20 11:55:34,371 [INFO] shelly_vll: Monitoreo detenido por el usuario.
+2026-10-20 11:55:34,372 [INFO] shelly_vll: Monitoreo finalizado.
+2026-10-20 11:55:35,012 [INFO] shelly_vll: Iniciando monitoreo Shelly VLL.
+2026-10-20 14:30:06,591 [INFO] shelly_vll: Monitoreo detenido por el usuario.
+2026-10-20 14:30:06,595 [INFO] shelly_vll: Monitoreo finalizado.
+2026-10-20 14:30:07,824 [INFO] shelly_vll: Iniciando monitoreo Shelly VLL.
+2026-10-20 14:30:07,829 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:12,834 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:17,839 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:22,843 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:27,848 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:32,852 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:37,857 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:42,861 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    resultados = calcular_sistema_trifasico(
+        voltajes[0],
+    ...<4 lines>...
+        corrientes[2]
+    )
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:47,865 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    
+    
+    ...<6 lines>...
+        if not fallo_lectura_reportado:
+        ^^^^^^^^^^^^^
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'
+2026-10-20 14:30:52,870 [ERROR] shelly_vll: Excepción inesperada en el monitoreo.
+Traceback (most recent call last):
+  File "/home/pi/automonitor/automonitor/apps/shelly_vll/main.py", line 134, in iniciar_monitoreo
+    
+    
+    ...<6 lines>...
+        if not fallo_lectura_reportado:
+        ^^^^^^^^^^^^^
+TypeError: calcular_sistema_trifasico() missing 3 required positional arguments: 'FPa', 'FPb', and 'FPc'

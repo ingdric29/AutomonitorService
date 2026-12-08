@@ -1,0 +1,31 @@
+programs:
+- cmd: ./automonitorv1
+  cwd: devlog.d/bin
+  enabled: true
+  name: devlogDriver
+  restart: false
+  restart_delay: 5
+- cmd: python3 -m automonitor.apps.health_monitor.health_monitor
+  cwd: .
+  enabled: true
+  name: healthMonitor
+  restart: false
+  restart_delay: 5
+- cmd: python3 -m automonitor.apps.Automonitor.AutomonitorHMIv1
+  cwd: .
+  enabled: true
+  name: AutomonitorHMI
+  restart: false
+  restart_delay: 5
+- cmd: python3 -m automonitor.apps.Automonitor.Vigia
+  cwd: .
+  enabled: true
+  name: VigiaAutoHMI
+  restart: false
+  restart_delay: 5
+- cmd: python3 -m automonitor.apps.shelly_vll.main
+  cwd: .
+  enabled: true
+  name: shellyVll
+  restart: false
+  restart_delay: 5

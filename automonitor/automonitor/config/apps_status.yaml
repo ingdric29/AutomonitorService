@@ -1,0 +1,28 @@
+programs:
+- name: VigiaAutoHMI
+  status:
+    last_start: '2026-12-08 14:00:24'
+    pid: 1378
+    running: true
+- name: shellyVll
+  status:
+    last_start: '2026-12-08 14:00:24'
+    pid: 1379
+    running: true
+- name: AutomonitorHMI
+  status:
+    last_exit_code: 1
+    last_start: '2026-12-08 14:00:32'
+    pid: 1902
+    running: true
+- name: healthMonitor
+  status:
+    last_start: '2026-12-08 14:00:24'
+    pid: 1377
+    running: true
+- name: devlogDriver
+  status:
+    last_exit_code: 1
+    last_start: '2026-12-08 14:00:24'
+    pid: 1373
+    running: true

@@ -1,0 +1,19 @@
+.
+├── automonitor
+│   ├── apps
+│   ├── config
+│   ├── core
+│   ├── logs
+│   ├── modules
+│   ├── scripts
+│   ├── automonitor_esquema.jpg
+│   ├── automonitor.py
+│   ├── logmanager.py
+│   ├── manager.py
+│   ├── monitor.py
+│   ├── paquetes_apt.txt
+│   ├── README.md
+│   └── requirements.txt
+└── pyproject.toml
+
+

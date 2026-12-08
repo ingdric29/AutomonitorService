@@ -1,0 +1,48 @@
+device:
+  device_id: '0x88a29ef00135'
+  hostname: Automonitor-A029
+  modelo: "Raspberry Pi 5 Model B Rev 1.1\0"
+  serial_number: 63ce20bedba67d49
+hardware:
+  arquitectura: aarch64
+  cpu_cores: 4
+  cpu_freq_mhz: 2400.0
+  cpu_model: ''
+  disk_total_gb: 14.03
+  ram_total_gb: 7.87
+network:
+  interfaces:
+  - broadcast: null
+    ip_address: 127.0.0.1
+    is_up: true
+    mac_address: null
+    name: lo
+    netmask: 255.0.0.0
+    speed: 0
+    type: loopback
+  - broadcast: 192.168.88.255
+    ip_address: 192.168.88.13
+    is_up: true
+    mac_address: null
+    name: eth0
+    netmask: 255.255.255.0
+    speed: 1000
+    type: ethernet
+  - broadcast: 172.17.255.255
+    ip_address: 172.17.20.57
+    is_up: true
+    mac_address: null
+    name: wlan0
+    netmask: 255.255.0.0
+    speed: 0
+    type: wifi
+  - broadcast: null
+    ip_address: 100.120.200.77
+    is_up: true
+    mac_address: null
+    name: tailscale0
+    netmask: 255.255.255.255
+    speed: 0
+    type: unknown
+system:
+  fecha_puesta_en_marcha: '2026-11-06'

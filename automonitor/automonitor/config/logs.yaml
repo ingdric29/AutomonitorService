@@ -1,0 +1,11 @@
+log_manager:
+
+  enabled: true
+
+  interval: 300
+
+  directories:
+
+    - path: LOG_DIR
+      max_size_mb: 1
+
