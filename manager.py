@@ -14,6 +14,10 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections import OrderedDict
+from queue import Empty, Queue
+from threading import Lock, Thread
+from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -219,6 +223,10 @@ class Manager:
         self.config_error = None
         self.last_status = None
         self.stopping = False
+        self.control_lock = Lock()
+        self.requests = Queue()
+        self.operations = OrderedDict()
+        self.active_operation = None
 
     def reload(self):
         try:
@@ -299,15 +307,10 @@ class Manager:
         snapshot = self.status()
         if snapshot != self.last_status:
             publish_yaml(STATUS_FILE, snapshot)
-            self.last_status = snapshot
+            with self.control_lock:
+                self.last_status = snapshot
 
     def action(self, action, name):
-        if action == "status":
-            for worker_name, worker in self.workers.items():
-                worker.reap(worker_name)
-            return {"ok": True, "status": self.status()}
-        if action not in CONTROL_ACTIONS or not isinstance(name, str):
-            raise ValueError("Solicitud inválida")
         self.reload()
         if name not in self.workers:
             raise ValueError(f"Programa no encontrado: {name}")
@@ -349,6 +352,56 @@ class Manager:
             raise ValueError(f"{name}: {detail}no se pudo iniciar: {worker.last_error}")
         return {"ok": True, "message": f"{name}: en ejecución con PID {worker.process.pid}"}
 
+    def submit(self, request):
+        action, name = request.get("action"), request.get("name")
+        with self.control_lock:
+            if action == "status":
+                return {
+                    "ok": True, "status": self.last_status or {"programs": []},
+                    "busy": self.active_operation is not None,
+                }
+            if action == "operation":
+                operation = request.get("id")
+                if not isinstance(operation, str) or operation not in self.operations:
+                    raise ValueError("Operación desconocida")
+                return self.operations[operation]
+            if action not in CONTROL_ACTIONS or not isinstance(name, str):
+                raise ValueError("Solicitud inválida")
+            if self.stopping or self.active_operation is not None:
+                raise ValueError("Manager ocupado. Vuelve a intentar")
+            operation = uuid4().hex
+            result = {"ok": True, "id": operation, "pending": True, "message": "Orden aceptada"}
+            self.operations[operation] = result
+            if len(self.operations) > 32:
+                self.operations.popitem(last=False)
+            self.active_operation = operation
+            self.requests.put((operation, action, name))
+            return result
+
+    def process_request(self):
+        try:
+            operation, action, name = self.requests.get(timeout=POLL_SECONDS)
+        except Empty:
+            return
+        try:
+            if self.stopping:
+                raise ValueError("Manager en apagado")
+            result = self.action(action, name)
+            self.publish_status()
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            result = {"ok": False, "message": str(error)}
+        with self.control_lock:
+            self.operations[operation] = {**result, "id": operation, "pending": False}
+            self.active_operation = None
+
+    def listen(self, server):
+        while not self.stopping:
+            try:
+                connection, _ = server.accept()
+            except socket.timeout:
+                continue
+            self.serve_request(connection)
+
     def serve_request(self, connection):
         with connection, connection.makefile("rb") as stream:
             connection.settimeout(POLL_SECONDS)
@@ -359,8 +412,7 @@ class Manager:
                 request = json.loads(raw)
                 if not isinstance(request, dict):
                     raise ValueError("Solicitud inválida")
-                result = self.action(request.get("action"), request.get("name"))
-                self.publish_status()
+                result = self.submit(request)
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 result = {"ok": False, "message": str(error)}
             try:
@@ -432,15 +484,15 @@ class Manager:
                     CONTROL_SOCKET.chmod(0o600)
                     server.listen()
                     server.settimeout(POLL_SECONDS)
-                    while not self.stopping:
-                        self.tick()
-                        try:
-                            connection, _ = server.accept()
-                        except socket.timeout:
-                            continue
-                        with connection:
-                            if not self.stopping:
-                                self.serve_request(connection)
+                    listener = Thread(target=self.listen, args=(server,))
+                    listener.start()
+                    try:
+                        while not self.stopping:
+                            self.tick()
+                            self.process_request()
+                    finally:
+                        self.stopping = True
+                        listener.join()
                 finally:
                     try:
                         self.shutdown()

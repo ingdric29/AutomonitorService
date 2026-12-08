@@ -10,7 +10,7 @@ from rich.text import Text
 
 from automonitor.core.utils import format_runtime
 from automonitor.core.config import load_yaml
-from automonitor.core.control import CONTROL_ACTIONS, request_manager
+from automonitor.core.control import CONTROL_ACTIONS, request_manager, run_command
 from automonitor.core.path import CONFIG_DIR
 
 
@@ -178,6 +178,8 @@ def run_monitor():
                 if not response["ok"]:
                     raise ValueError(response["message"])
                 view = build_table(response["status"], metrics)
+                if response.get("busy"):
+                    view.caption = Text(f"Manager ocupado · {view.caption}", style="yellow")
             except (OSError, ValueError) as error:
                 metrics.samples.clear()
                 view = Text(f"Manager no disponible: {error}", style="yellow")
@@ -214,7 +216,10 @@ def main():
             return 0
         if args.command == "list":
             return command_list()
-        response = request_manager(args.command, args.name)
+        response = run_command(
+            args.command, args.name,
+            lambda operation: console.print(f"Orden aceptada: {operation}", markup=False),
+        )
     except OSError as error:
         console.print(f"Error de comunicación o de archivo: {error}", markup=False)
         return 1

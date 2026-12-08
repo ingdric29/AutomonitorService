@@ -324,3 +324,7 @@ El Manager envía la señal de cierre a todos los grupos activos antes de espera
 ### 2. Diagnóstico de la HMI local
 
 `scripts/check_hmi.py` localiza el módulo de la HMI sin ejecutar su entrada, muestra los imports de primer nivel visibles para el intérprete y las variables gráficas de la sesión desde la que se ejecuta. Incluye imports opcionales o condicionales que aparezcan en el archivo. La unidad puede tener un entorno distinto al de la terminal. Usa el diario de la unidad para confirmar errores reales de importación y arranque. La validación de pantalla y la integración de actividad requieren la HMI local de la Raspberry.
+
+### 3. Órdenes largas y estado del Monitor
+
+El Manager acepta una orden de control por vez, devuelve un identificador y mantiene el estado consultable mientras la ejecuta. La vista indica cuándo el Manager está ocupado. La CLI espera el resultado y devuelve error si la orden falla. Si pierde la comunicación después de la aceptación, informa que el resultado quedó sin confirmar. Una consulta de estado durante una orden muestra la última instantánea publicada.
