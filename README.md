@@ -332,3 +332,7 @@ El Manager acepta una orden de control por vez, devuelve un identificador y mant
 ### 4. Validación del catálogo y conflictos de escritura
 
 `automonitor validate [ruta]` comprueba la estructura del YAML y los campos de cada programa antes de aplicarlo. Usa el mismo validador del Manager y funciona con el servicio detenido. No arranca ejecutables ni verifica sus dependencias. Antes de reemplazar el YAML, el Manager compara su contenido con la versión leída. Si detecta una edición intermedia, rechaza la escritura. Una edición manual externa aún puede coincidir con la última operación de reemplazo, así que evita editar el catálogo mientras se envían órdenes de habilitación o deshabilitación.
+
+### 5. Pruebas de regresión
+
+La suite usa catálogos temporales y procesos de prueba. Cubre códigos de salida, validación sin servicio, recarga con configuración inválida, altas y bajas, control de procesos, espera tras caídas repetidas y disponibilidad del estado mientras se reinicia un grupo. No usa los dispositivos ni los servicios de la instalación real.
