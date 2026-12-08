@@ -222,6 +222,27 @@ Ejecuta el Monitor con el mismo usuario Unix y la misma configuración que el Ma
 
 El Monitor muestra programas deshabilitados, en espera de reintento y en ejecución, junto con la última incidencia conocida. La CPU se calcula con dos muestras sucesivas, sin una espera por cada PID. La primera muestra queda sin porcentaje.
 
+#### Códigos de salida
+
+El código que devuelve el comando `automonitor` se consulta con `echo $?` inmediatamente después de ejecutarlo.
+
+| Código de la CLI | Significado |
+| --- | --- |
+| `0` | La consulta o la orden se completó. También se usa al salir normalmente de la vista interactiva o al mostrar la ayuda. |
+| `1` | Fallo en la consulta u orden. Puede indicar un programa desconocido, un Manager inaccesible o un error al iniciar el proceso. La CLI muestra el motivo cuando está disponible. |
+| `2` | Uso incorrecto de la CLI, como un subcomando desconocido o un argumento obligatorio omitido. |
+
+La columna **Salida / error** y el campo `last_exit_code` de `config/apps_status.yaml` muestran el resultado de la última ejecución del programa hijo. El valor puede pertenecer a la ejecución anterior si actualmente se muestra otro PID.
+
+| Código del hijo | Significado |
+| --- | --- |
+| Sin valor | El Manager todavía no ha registrado una salida del programa. Si falló el arranque, revisa el mensaje de error. |
+| `0` | El programa terminó normalmente. Si sigue habilitado, el Manager puede volver a iniciarlo según su política de reintentos. |
+| Positivo distinto de `0` | Código devuelto por la aplicación. Por ejemplo, `1` puede indicar un error general. Consulta la salida de esa aplicación para conocer la causa. |
+| `-15` | El programa terminó por `SIGTERM`, habitual al detenerlo o reiniciarlo. |
+| `-9` | El programa terminó por `SIGKILL`, usado en una terminación forzada. |
+| Otro negativo | Terminación por señal. El valor absoluto es el número de señal de Linux. |
+
 #### Comprobación de actividad por aplicación
 
 Agrega `heartbeat_timeout: 120` a la entrada de Shelly en tu `config/apps.yaml` local si usas el intervalo de muestreo predeterminado. Si lo cambiaste, elige un límite mayor que el intervalo y que el tiempo habitual de lectura y guardado. Shelly actualiza su indicador después de guardar una muestra con éxito.
