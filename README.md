@@ -37,7 +37,41 @@ Sistema de monitoreo, gestión y control de procesos para proyectos de automatiz
 
 ## 🛠️ Instalación y Configuración del Proyecto
 
-### Instalación en Raspberry Pi
+### Instalación automática en Raspberry Pi
+
+Si la Raspberry todavía no tiene Git ni el soporte de entornos virtuales:
+
+```bash
+sudo apt update
+sudo apt install git python3-venv
+```
+
+En una instalación nueva, descarga el proyecto como `pi`:
+
+```bash
+git clone --branch reorganizacion-raspberry \
+  https://github.com/ingdric29/AutomonitorService.git /home/pi/automonitor
+cd /home/pi/automonitor
+```
+
+En una instalación existente, actualiza primero el checkout en esa ruta. Revisa `config/apps.yaml` antes de activar el servicio. Cada programa habilitado debe tener su ejecutable, módulos y configuración local. La HMI y el driver instalados fuera de Git deben estar disponibles en la Raspberry. El instalador conserva esos archivos y usa los paquetes del sistema Raspberry Pi al crear un entorno nuevo. Si ya existe `.venv`, reutiliza su configuración. Instala las dependencias base de AutoMonitor.
+
+```bash
+cd /home/pi/automonitor
+bash scripts/install.sh
+```
+
+El instalador valida el catálogo y ejecuta las pruebas aisladas antes de activar el servicio. Instala el acceso directo `automonitor`, con respaldo si cambia un archivo anterior. Crea la unidad de `systemd` cuando falta. Si ya existe, conserva su configuración y comprueba el usuario, el directorio de trabajo y el intérprete. Después reinicia el servicio, consulta el Manager y verifica que los programas habilitados mantengan sus PID durante tres segundos. Si esa comprobación pasa, habilita el servicio al arranque y ejecuta `automonitor list`.
+
+Para preparar el entorno y correr las pruebas aisladas antes de una ventana de mantenimiento:
+
+```bash
+bash scripts/install.sh --check
+```
+
+La comprobación de PID verifica que los procesos arrancaron. Comprueba la HMI directamente en la pantalla. Si falla la comprobación del servicio, el instalador muestra su estado y el diario de `systemd`. Una unidad existente conserva sus ajustes de captura de salida.
+
+### Instalación manual en Raspberry Pi
 
 Coloca el checkout en `/home/pi/automonitor`. Desde esa raíz, crea el entorno virtual e instala el proyecto en modo editable:
 

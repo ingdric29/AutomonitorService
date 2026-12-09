@@ -1,0 +1,21 @@
+[Unit]
+Description=AutoMonitor Manager
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/automonitor
+ExecStart=/home/pi/automonitor/.venv/bin/python3 -m automonitor.manager
+Environment="PATH=/home/pi/automonitor/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
